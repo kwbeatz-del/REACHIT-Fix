@@ -15,44 +15,57 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Patch mixin configuration inside original jar
+      - name: Rebuild patched jar from extracted mod files
         run: |
           python3 - <<'PY'
           import json
           import zipfile
           from pathlib import Path
 
-          source = Path("reachit-1.21.11-1.0.0.jar")
+          root = Path(".")
           output = Path("reachit-1.21.11-1.0.1-fixed.jar")
-          config_name = "reachit.client.mixins.json"
+          required = [
+              root / "fabric.mod.json",
+              root / "reachit.mixins.json",
+              root / "reachit.client.mixins.json",
+          ]
+          for path in required:
+              if not path.is_file():
+                  raise SystemExit(f"Required mod file is missing: {path}")
 
-          with zipfile.ZipFile(source, "r") as zin:
-              entries = [(item, zin.read(item.filename)) for item in zin.infolist()]
+          config_path = root / "reachit.client.mixins.json"
+          config = json.loads(config_path.read_text(encoding="utf-8"))
+          config["client"] = [
+              name for name in config.get("client", [])
+              if name != "GameRendererMixin"
+          ]
+          if "PlayerEntityMixin" not in config["client"]:
+              raise SystemExit("PlayerEntityMixin unexpectedly missing")
 
-          found = False
+          entries = []
+          for folder in ("com", "assets"):
+              base = root / folder
+              if not base.is_dir():
+                  raise SystemExit(f"Required mod folder is missing: {folder}")
+              entries.extend(p for p in base.rglob("*") if p.is_file())
+
+          entries.extend(required)
+          entries.append(root / "LICENSE_reachit-1.21.11")
+
           with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-              for item, data in entries:
-                  if item.filename == config_name:
-                      config = json.loads(data.decode("utf-8"))
-                      config["client"] = [
-                          name for name in config.get("client", [])
-                          if name != "GameRendererMixin"
-                      ]
-                      if "PlayerEntityMixin" not in config["client"]:
-                          raise SystemExit("PlayerEntityMixin unexpectedly missing")
-                      data = (json.dumps(config, indent=2) + "\n").encode("utf-8")
-                      found = True
-                  zout.writestr(item, data)
-
-          if not found:
-              raise SystemExit(f"Missing {config_name} in original jar")
+              for path in sorted(set(entries)):
+                  arcname = path.relative_to(root).as_posix()
+                  data = (json.dumps(config, indent=2) + "\n").encode("utf-8") if path == config_path else path.read_bytes()
+                  zout.writestr(arcname, data)
 
           with zipfile.ZipFile(output, "r") as check:
               bad = check.testzip()
               if bad:
                   raise SystemExit(f"Corrupt archive entry: {bad}")
-              patched = json.loads(check.read(config_name))
+              patched = json.loads(check.read("reachit.client.mixins.json"))
               assert patched["client"] == ["PlayerEntityMixin"], patched
+              assert "com/reachit/client/ReachItClient.class" in check.namelist()
+              assert "com/reachit/mixin/PlayerEntityMixin.class" in check.namelist()
 
           print(f"Created and verified {output} ({output.stat().st_size} bytes)")
           PY
