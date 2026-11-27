@@ -1,0 +1,63 @@
+name: Build patched REACHIT jar
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  patch-jar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Patch mixin configuration inside original jar
+        run: |
+          python3 - <<'PY'
+          import json
+          import zipfile
+          from pathlib import Path
+
+          source = Path("reachit-1.21.11-1.0.0.jar")
+          output = Path("reachit-1.21.11-1.0.1-fixed.jar")
+          config_name = "reachit.client.mixins.json"
+
+          with zipfile.ZipFile(source, "r") as zin:
+              entries = [(item, zin.read(item.filename)) for item in zin.infolist()]
+
+          found = False
+          with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+              for item, data in entries:
+                  if item.filename == config_name:
+                      config = json.loads(data.decode("utf-8"))
+                      config["client"] = [
+                          name for name in config.get("client", [])
+                          if name != "GameRendererMixin"
+                      ]
+                      if "PlayerEntityMixin" not in config["client"]:
+                          raise SystemExit("PlayerEntityMixin unexpectedly missing")
+                      data = (json.dumps(config, indent=2) + "\n").encode("utf-8")
+                      found = True
+                  zout.writestr(item, data)
+
+          if not found:
+              raise SystemExit(f"Missing {config_name} in original jar")
+
+          with zipfile.ZipFile(output, "r") as check:
+              bad = check.testzip()
+              if bad:
+                  raise SystemExit(f"Corrupt archive entry: {bad}")
+              patched = json.loads(check.read(config_name))
+              assert patched["client"] == ["PlayerEntityMixin"], patched
+
+          print(f"Created and verified {output} ({output.stat().st_size} bytes)")
+          PY
+
+      - name: Upload patched jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: REACHIT-1.21.11-1.0.1-fixed
+          path: reachit-1.21.11-1.0.1-fixed.jar
+          if-no-files-found: error
