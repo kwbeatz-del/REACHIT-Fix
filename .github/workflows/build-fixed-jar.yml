@@ -2,6 +2,8 @@ name: Build patched REACHIT jar
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
