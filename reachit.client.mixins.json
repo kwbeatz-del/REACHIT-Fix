@@ -3,7 +3,6 @@
   "package": "com.reachit.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "GameRendererMixin",
     "PlayerEntityMixin"
   ],
   "injectors": {
